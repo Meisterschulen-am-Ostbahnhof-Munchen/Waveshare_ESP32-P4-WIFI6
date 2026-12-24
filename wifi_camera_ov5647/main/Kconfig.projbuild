@@ -1,0 +1,25 @@
+menu "Wi-Fi camera"
+    config CAM_AP_SSID
+        string "Wi-Fi access point name"
+        default "JC8012-CAM"
+        help
+            Same name and password as the Freenove camera, so the JC8012 receiver
+            (wifi_camera_freenove/display_p4) works unchanged. Do not run both senders at once.
+    config CAM_AP_PASSWORD
+        string "Wi-Fi password (min. 8 characters)"
+        default "jc8012cam"
+    config CAM_AP_CHANNEL
+        int "Wi-Fi channel"
+        range 1 13
+        default 1
+    config CAM_JPEG_QUALITY
+        int "JPEG quality of the P4 hardware encoder (1-100, higher = better, larger frames)"
+        range 1 100
+        default 60
+endmenu
+
+menu "C6 co-processor update"
+    config OTA_VERSION_CHECK_SLAVEFW_SLAVE
+        bool "Skip the C6 update if it already runs the same version"
+        default y
+endmenu

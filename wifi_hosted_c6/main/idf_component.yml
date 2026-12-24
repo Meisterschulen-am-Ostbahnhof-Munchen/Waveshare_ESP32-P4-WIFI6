@@ -1,0 +1,5 @@
+dependencies:
+  idf: ">=6.1"
+  # Same host version as the vendor firmware, which runs against the factory C6 slave v2.3.2
+  espressif/esp_hosted: "2.11.7"
+  espressif/esp_wifi_remote: "*"

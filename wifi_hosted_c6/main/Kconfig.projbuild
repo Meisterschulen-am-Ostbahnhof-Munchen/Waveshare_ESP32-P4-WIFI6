@@ -1,0 +1,5 @@
+menu "C6 co-processor update"
+    config OTA_VERSION_CHECK_SLAVEFW_SLAVE
+        bool "Skip the C6 update if it already runs the same version"
+        default y
+endmenu
