@@ -1,6 +1,6 @@
 idf_component_register(SRCS "main.c" "ota_partition.c"
                        INCLUDE_DIRS "."
-                       REQUIRES esp_wifi esp_netif esp_event nvs_flash esp_partition esp_hosted esp_http_server esp_driver_jpeg esp_timer
+                       REQUIRES esp_wifi esp_netif esp_event nvs_flash esp_partition esp_hosted esp_http_server esp_driver_jpeg esp_timer mdns
                                 bootloader_support esp_app_format)
 
 # `idf.py flash` also writes the ESP32-C6 firmware into the slave_fw partition.

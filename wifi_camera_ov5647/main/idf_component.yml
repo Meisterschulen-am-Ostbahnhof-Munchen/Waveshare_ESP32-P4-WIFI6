@@ -3,3 +3,4 @@ dependencies:
   espressif/esp_hosted: "2.11.7"
   espressif/esp_wifi_remote: "*"
   espressif/esp_video: "2.6.*"
+  espressif/mdns: "^1.8"

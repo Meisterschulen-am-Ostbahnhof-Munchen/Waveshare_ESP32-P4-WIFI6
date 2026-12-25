@@ -6,8 +6,9 @@
  * esp_ipa) -> RGB565 V4L2 buffers (esp_video) -> HW JPEG encoder -> 3 frame slots ->
  * HTTP /stream (multipart MJPEG), /jpg (single frame), / (viewer page).
  *
- * The access point and the stream URL match the Freenove sender, so the JC8012 receiver
- * (wifi_camera_freenove/display_p4) shows this camera without changes.
+ * Wi-Fi mode (menuconfig): own access point, matching the Freenove sender so the JC8012
+ * receiver (wifi_camera_freenove/display_p4) works unchanged; or station on a router,
+ * the only mode in which the C6 can use 802.11ax. mDNS announces <name>.local in both.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -37,6 +38,7 @@
 #include "freertos/task.h"
 #include "linux/videodev2.h"
 #include "lwip/sockets.h"
+#include "mdns.h"
 #include "nvs_flash.h"
 #include "ota_partition.h"
 
@@ -338,18 +340,74 @@ static void start_http_server(void)
 
 /* ---------------------------------------------------------------- Wi-Fi */
 
+static void start_mdns(void)
+{
+    if (mdns_init() != ESP_OK) {
+        ESP_LOGW(TAG, "mDNS init failed");
+        return;
+    }
+    mdns_hostname_set(CONFIG_CAM_MDNS_HOSTNAME);
+    mdns_instance_name_set("P4 OV5647 camera");
+    mdns_service_add(NULL, "_http", "_tcp", 80, NULL, 0);
+    ESP_LOGI(TAG, "mDNS name %s.local", CONFIG_CAM_MDNS_HOSTNAME);
+}
+
 static void wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
-    if (id == WIFI_EVENT_AP_STACONNECTED) {
+    if (base == WIFI_EVENT && id == WIFI_EVENT_AP_STACONNECTED) {
         wifi_event_ap_staconnected_t *e = data;
         ESP_LOGI(TAG, "Client " MACSTR " joined", MAC2STR(e->mac));
-    } else if (id == WIFI_EVENT_AP_STADISCONNECTED) {
+    } else if (base == WIFI_EVENT && id == WIFI_EVENT_AP_STADISCONNECTED) {
         wifi_event_ap_stadisconnected_t *e = data;
         ESP_LOGI(TAG, "Client " MACSTR " left", MAC2STR(e->mac));
+    } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
+        esp_wifi_connect();
+    } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        wifi_event_sta_disconnected_t *e = data;
+        ESP_LOGW(TAG, "Router Wi-Fi lost (reason %d), retrying", e->reason);
+        vTaskDelay(pdMS_TO_TICKS(1000));
+        esp_wifi_connect();
+    } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
+        ip_event_got_ip_t *e = data;
+        wifi_ap_record_t ap = {0};
+        const char *phy = "?";
+        if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) {
+            phy = ap.phy_11ax ? "802.11ax (Wi-Fi 6)" : ap.phy_11n ? "802.11n (Wi-Fi 4)" : "802.11b/g";
+        }
+        ESP_LOGI(TAG, "Joined \"%s\" (%s, channel %d, RSSI %d dBm), IP " IPSTR, (const char *)ap.ssid, phy,
+                 ap.primary, ap.rssi, IP2STR(&e->ip_info.ip));
+        ESP_LOGI(TAG, "Stream at http://" IPSTR "/stream or http://%s.local/stream", IP2STR(&e->ip_info.ip),
+                 CONFIG_CAM_MDNS_HOSTNAME);
     }
 }
 
-static void wifi_start_ap(void)
+#if CONFIG_CAM_WIFI_MODE_STA
+static void wifi_start(void)
+{
+    esp_netif_create_default_wifi_sta();
+    wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
+    ESP_ERROR_CHECK(esp_wifi_init(&init));
+    ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, wifi_event, NULL));
+    ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, wifi_event, NULL));
+
+    if (strlen(CONFIG_CAM_STA_SSID) == 0) {
+        ESP_LOGE(TAG, "No router SSID set - run idf.py menuconfig (Wi-Fi camera)");
+        return;
+    }
+    wifi_config_t sta = {0};
+    strlcpy((char *)sta.sta.ssid, CONFIG_CAM_STA_SSID, sizeof(sta.sta.ssid));
+    strlcpy((char *)sta.sta.password, CONFIG_CAM_STA_PASSWORD, sizeof(sta.sta.password));
+    sta.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
+    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
+    /* Allow 802.11ax; the C6 negotiates HE only as a station */
+    esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N | WIFI_PROTOCOL_11AX);
+    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &sta));
+    ESP_ERROR_CHECK(esp_wifi_start());
+    esp_wifi_set_ps(WIFI_PS_NONE); /* lowest latency for the video stream */
+    ESP_LOGI(TAG, "Joining router \"%s\"", CONFIG_CAM_STA_SSID);
+}
+#else
+static void wifi_start(void)
 {
     esp_netif_create_default_wifi_ap();
     wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
@@ -373,6 +431,7 @@ static void wifi_start_ap(void)
     ESP_LOGI(TAG, "Wi-Fi AP \"%s\" on channel %d, stream at http://192.168.4.1/stream", CONFIG_CAM_AP_SSID,
              CONFIG_CAM_AP_CHANNEL);
 }
+#endif
 
 void app_main(void)
 {
@@ -404,6 +463,7 @@ void app_main(void)
     /* Core 0 for the camera, as in the CSI demo (shares the DW-GDMA interrupt with DSI) */
     xTaskCreatePinnedToCore(encoder_task, "jpeg_enc", 6144, NULL, 5, NULL, 0);
 
-    wifi_start_ap();
+    wifi_start();
+    start_mdns();
     start_http_server();
 }

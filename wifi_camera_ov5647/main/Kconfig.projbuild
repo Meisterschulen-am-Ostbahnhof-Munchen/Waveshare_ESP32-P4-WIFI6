@@ -1,17 +1,54 @@
 menu "Wi-Fi camera"
+    choice CAM_WIFI_MODE
+        prompt "Wi-Fi mode"
+        default CAM_WIFI_MODE_AP
+        help
+            Own access point: the receiver joins the camera directly (one radio hop).
+            The C6 runs its SoftAP as 802.11b/g/n only.
+
+            Router: the camera joins an existing Wi-Fi as a station. Only in this mode
+            can the C6 use 802.11ax (Wi-Fi 6, 2.4 GHz). The receiver finds the camera
+            by its mDNS name.
+        config CAM_WIFI_MODE_AP
+            bool "Own access point (direct to the panel)"
+        config CAM_WIFI_MODE_STA
+            bool "Join a router (station, Wi-Fi 6 possible)"
+    endchoice
+
     config CAM_AP_SSID
         string "Wi-Fi access point name"
+        depends on CAM_WIFI_MODE_AP
         default "JC8012-CAM"
         help
             Same name and password as the Freenove camera, so the JC8012 receiver
             (wifi_camera_freenove/display_p4) works unchanged. Do not run both senders at once.
     config CAM_AP_PASSWORD
         string "Wi-Fi password (min. 8 characters)"
+        depends on CAM_WIFI_MODE_AP
         default "jc8012cam"
     config CAM_AP_CHANNEL
         int "Wi-Fi channel"
+        depends on CAM_WIFI_MODE_AP
         range 1 13
         default 1
+
+    config CAM_STA_SSID
+        string "Router Wi-Fi name (SSID)"
+        depends on CAM_WIFI_MODE_STA
+        default ""
+        help
+            Set in menuconfig only; never commit a configured sdkconfig.
+    config CAM_STA_PASSWORD
+        string "Router Wi-Fi password"
+        depends on CAM_WIFI_MODE_STA
+        default ""
+
+    config CAM_MDNS_HOSTNAME
+        string "mDNS host name (<name>.local)"
+        default "p4cam"
+        help
+            The receiver opens http://<name>.local/stream. Announced in both modes.
+
     config CAM_JPEG_QUALITY
         int "JPEG quality of the P4 hardware encoder (1-100, higher = better, larger frames)"
         range 1 100
